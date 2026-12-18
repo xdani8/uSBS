@@ -115,3 +115,9 @@ Each launcher creates a timestamped directory under its own `results/` folder. S
 Timing runs use a fresh process for each sample with instruction counting disabled. The reports show the median and quartiles in milliseconds. These times describe emulation on the host. Keep the host and emulator settings consistent when comparing runs.
 
 The `results/` rule in [`.gitignore`](.gitignore) excludes new files in every benchmark `results/` directory from a normal `git add`. Files that Git already tracks remain tracked. Check the metadata for local paths before sharing results separately.
+
+## STMicroelectronics firmware license
+
+The [original benchmark README](https://github.com/pwnforce/uSBS/blob/9f2904b70de3d1d4ccb08353c40b2f827907ea5d/Ground-truth%20Benchmark/README.md#license) includes the following notice for firmware developed by STMicroelectronics.
+
+> Regarding the license of the collected firmware, the ones developed by STMicroelectronics can be redistributed as a benchmark. However, they must be used and executed solely and exclusively on or in combination with a microcontroller or a microprocessor device manufactured by or for STMicroelectronics.
