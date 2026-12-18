@@ -4,12 +4,17 @@ import struct
 class Context(object):
 
   def __init__(self):
+    self.ram_base     = 0x20000000          # Start of SRAM in the linker script
+    self.ram_top      = 0x20050000          # End of SRAM (initial SP in the vector table)
+    self.shadow_base  = 0x20050000          # Reserved shadow region just above application RAM
+    self.shadow_delta = self.shadow_base - self.ram_base  
     self.oldbase = 0x0
-    self.newbase = 0x8091000 # exactly half of FLASH section (0x8021000 : 0x8100000) is 0x8090800, we do a bit more since we duplicate only the text section
+    #self.newbase = 0x8091000 # exactly half of FLASH section (0x8021000 : 0x8100000) is 0x8090800, we do a bit more since we duplicate only the text section
+    self.newbase = 0x08100000
     self.offset_to_file = 0
     self.lookup_function_offset = 0x8f
     self.mapping_offset = 0x8f
-    self.stackaddr = 0x20000020
+    self.stackaddr = self.ram_base
     self.new_entry_off = 0x8f
     self.before_push = (lambda x: None)
     self.before_push_it = (lambda x: None)
@@ -21,6 +26,12 @@ class Context(object):
     self.flist = {}
     self.not_trans=[]
     self.not_trans_tbb=[]
+
+    # Heap allocator and wrapper addresses
+    self.malloc_addr = None
+    self.free_addr = None
+    self.wrapper_malloc_addr = 0
+    self.wrapper_free_addr = 0
 
     self.file = None # file object of the input binary
 

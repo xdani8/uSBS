@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 from distutils.ccompiler import new_compiler
 from shutil import ExecError
 from sys import dont_write_bytecode
@@ -75,10 +76,19 @@ class USBSTranslator:
         self.before_ret = before_ret
         self.before_ret_bxlr = before_ret_bxlr
         self.before_malloc = before_malloc
+        self.context = context
+        self.reset_pass_state()
+
+    def reset_pass_state(self):
+        # These values describe the prefix already scanned in the current pass.
+        # Inheriting them from the sizing pass instruments early returns using
+        # PUSH instructions that occur later in the function.
         self.it_mask = ""
         self.it_cond = ""
-        self.context = context
         self.lastpoisonedfunc = None
+        self.func_pushed = {}
+        self.func_frame = {}
+        self.func_poisoned = {}
 
     def translate_one(self, ins, mapping):
         # log.debug("0x%x:\t%s\t%s" %(ins.address, ins.mnemonic, ins.op_str))s
@@ -129,17 +139,12 @@ class USBSTranslator:
             self._process_tbh_block_case(ins, newins, mapping)
             return newins
 
-        # elif ins.mnemonic.startswith('push'):
-        #  # for ASAN mode uncomment this and next lines
-        #  # (for asan we should uncomment push, pop, str,
-        #  # and bxlr in func translate_uncond)
-        #  return self.translate_push(ins,mapping)
-        # elif ins.mnemonic.startswith('pop'):
-        #  # for ASAN mode uncomment this and next lines
-        #  return self.translate_pop(ins,mapping)
-        # elif ins.mnemonic.startswith('str'):
-        #  # for ASAN mode uncomment this and next lines
-        #  return self.translate_str(ins,mapping)
+        elif self.context.enable_asan and ins.mnemonic.startswith('push'):
+            return self._translate_push(ins, mapping)
+        elif self.context.enable_asan and ins.mnemonic.startswith('pop'):
+            return self._translate_pop(ins, mapping)
+        elif self.context.enable_asan and ins.mnemonic.startswith('str'):
+            return self._translate_str(ins, mapping)
 
         elif ins.mnemonic.startswith("tbb"):
             # you should manually adjust the tbb by yourself with the tbb tool.
@@ -165,7 +170,53 @@ class USBSTranslator:
             # self.process_tbh_block_case(ins, newins, mapping)
             # return newins
             return None
-
+        elif ins.mnemonic in ("sub", "subs", "sub.w"):
+           
+            ops = ins.operands
+            n = None
+            if (len(ops) == 3
+                    and ops[0].type == ARM_OP_REG and ops[1].type == ARM_OP_REG
+                    and ins.reg_name(ops[0].reg) == "sp"
+                    and ins.reg_name(ops[1].reg) == "sp"
+                    and ops[2].type == ARM_OP_IMM):
+                n = ops[2].imm
+            elif (len(ops) == 2
+                    and ops[0].type == ARM_OP_REG
+                    and ins.reg_name(ops[0].reg) == "sp"
+                    and ops[1].type == ARM_OP_IMM):
+                n = ops[1].imm
+            if n is not None:
+                fname = self._get_current_func(ins)
+                self.func_frame[fname] = self.func_frame.get(fname, 0) + n
+            if len(self.it_mask) > 0:
+                self.it_mask = self.it_mask[1:]
+            newins = self._prepend_pop_register(ins, ins.bytes)
+            self._process_tbb_block_case(ins, newins, mapping)
+            self._process_tbh_block_case(ins, newins, mapping)
+            return newins
+        elif ins.mnemonic in ("add", "adds", "add.w"):
+            ops = ins.operands
+            n = None
+            if (len(ops) == 3
+                    and ops[0].type == ARM_OP_REG and ops[1].type == ARM_OP_REG
+                    and ins.reg_name(ops[0].reg) == "sp"
+                    and ins.reg_name(ops[1].reg) == "sp"
+                    and ops[2].type == ARM_OP_IMM):
+                n = ops[2].imm
+            elif (len(ops) == 2
+                    and ops[0].type == ARM_OP_REG
+                    and ins.reg_name(ops[0].reg) == "sp"
+                    and ops[1].type == ARM_OP_IMM):
+                n = ops[1].imm
+            if n is not None:
+                fname = self._get_current_func(ins)
+                self.func_frame[fname] = self.func_frame.get(fname, 0) - n
+            if len(self.it_mask) > 0:
+                self.it_mask = self.it_mask[1:]
+            newins = self._prepend_pop_register(ins, ins.bytes)
+            self._process_tbb_block_case(ins, newins, mapping)
+            self._process_tbh_block_case(ins, newins, mapping)
+            return newins
         # elif ins.address == 0x8000f9e: #temporaryyyyy
         #  inserted= None #temporaryyyyy
         # code= b'' #temporaryyyyy
@@ -211,17 +262,24 @@ class USBSTranslator:
                 ):
                     # log.debug("TBB: Found a case entry in table @ 0x%x"%ins.address)
                     block_found = True
-                    offsets = tbb_block["table_offsets"][
-                        ins.address
-                        - tbb_block["offset_table_addr"] : ins.address
-                        - tbb_block["offset_table_addr"]
-                        + len(ins.bytes)
-                    ]
-                    for i in range(len(offsets)):
-                        addition = tbb_block["table_offset_additions"][
-                            i + ins.address - tbb_block["offset_table_addr"]
-                        ]
-                        newins += struct.pack("<H", offsets[i] + addition)
+                    entry_index = ins.address - tbb_block["offset_table_addr"]
+                    entry_count = min(len(ins.bytes),
+                                      tbb_block["table_length"] - entry_index)
+                    # TBB becomes TBH: each original table byte occupies two
+                    # bytes. Preserve the same reservation for trailing padding.
+                    # Resolve targets directly from the final instruction map;
+                    # table-growth estimates are insufficient for odd tables.
+                    table_pc = mapping[tbb_block["tbb_addr"]] + 4
+                    for i in range(entry_count):
+                        target = tbb_block["cases_addresses"][entry_index + i]
+                        if target not in mapping:
+                            raise ValueError("Unmapped TBB target 0x%x" % target)
+                        delta = mapping[target] - table_pc
+                        if delta < 0 or delta % 2 or delta // 2 > 0xffff:
+                            raise ValueError("Invalid TBH displacement to 0x%x: %d"
+                                             % (target, delta))
+                        newins += struct.pack("<H", delta // 2)
+                    newins += b"\x00" * (2 * (len(ins.bytes) - entry_count))
 
             if not block_found:
                 log.debug("TBB: ERROR: table @%s not found" % hex(ins.address))
@@ -978,8 +1036,6 @@ class USBSTranslator:
                     self.context.stackaddr,
                     operands[0],
                 )
-                # print "inserted%s"%inserted
-                return inserted + str(ins.bytes)
             elif opcnt == 3:
                 inserted = self.before_str(
                     ins,
@@ -989,8 +1045,6 @@ class USBSTranslator:
                     self.context.stackaddr,
                     operands[0],
                 )
-                # print "inserted%s"%inserted
-                return inserted + str(ins.bytes)
             elif opcnt == 4:
                 inserted = self.before_str(
                     ins,
@@ -1000,8 +1054,8 @@ class USBSTranslator:
                     self.context.stackaddr,
                     operands[0],
                 )
-                # print "inserted%s"%inserted
-                return inserted + str(ins.bytes)
+            else:
+                return None
         else:
             if opcnt == 3:
                 inserted = self.before_strd(
@@ -1012,8 +1066,6 @@ class USBSTranslator:
                     operands[0],
                     operands[1],
                 )
-                # print "inserted%s"%inserted
-                return inserted + str(ins.bytes)
             elif opcnt == 4:
                 inserted = self.before_strd(
                     ins,
@@ -1023,8 +1075,11 @@ class USBSTranslator:
                     operands[0],
                     operands[1],
                 )
-                # print "inserted%s"%inserted
-                return inserted + str(ins.bytes)
+            else:
+                return None
+        if inserted is None:
+            return None
+        return inserted + str(ins.bytes)
 
     def _translate_pop(self, ins, mapping):
         if len(self.it_mask) > 0:  # this is for dont instrumenting in IT block
@@ -1038,13 +1093,21 @@ class USBSTranslator:
         # if ins.address < 0x8000b90 or ins.address > 0x8000c2c: #temporaryyyyy
         #  return str(ins.bytes) #temporaryyyyy
         if "pc" in operator:
-            currfunc = self._get_current_func(ins)
-            if currfunc == self.lastpoisonedfunc:
-                # log.debug("0x%x:\t%s\t%s" %(ins.address, ins.mnemonic, ins.op_str))
-                # print "pop %s"%opcnt
+             currfunc = self._get_current_func(ins)
+             if self.func_poisoned.get(currfunc):
+                offset = (self.func_frame.get(currfunc, 0)
+                          + self.func_pushed.get(currfunc, 0) - 4)
+                # POP reads PC from its last stack slot. SP already points
+                # at the saved register list, even after a mov sp, r7 epilogue.
+                # Including local frame size here leaves the actual LR slot
+                # poisoned and causes false positives when the stack is reused.
+                offset = 4 * (len(ins.operands) - 1)
+                poison = self.before_ret(ins, offset)
+                if poison is None:
+                    return None
                 inserted = (
                     "\x4d\xf8\x80\x2c\xef\xf3\x00\x82"
-                    + self.before_ret(ins, opcnt - 1)
+                    + poison
                     + "\x82\xf3\x00\x88\x5d\xf8\x80\x2c"
                 )
                 return inserted + str(ins.bytes)
@@ -1058,14 +1121,15 @@ class USBSTranslator:
         inserted = None
         code = b""
         currfunc = self._get_current_func(ins)
-        # if currfunc == self.lastpoisonedfunc:
-        # inserted = "\x4d\xf8\x40\x2c\xef\xf3\x00\x82" + self.before_ret(ins, -1) + "\x82\xf3\x00\x88\x5d\xf8\x40\x2c"
-        #  return inserted + str(ins.bytes)
-        # return str(ins.bytes) #temporaryyyyy
-        if currfunc == self.lastpoisonedfunc:
+        if self.func_poisoned.get(currfunc):
+            offset = (self.func_frame.get(currfunc, 0)
+                      + self.func_pushed.get(currfunc, 0) - 4)
+            poison = self.before_ret_bxlr(ins, offset)
+            if poison is None:
+                return None
             inserted = (
                 "\x4d\xf8\x80\x2c\xef\xf3\x00\x82"
-                + self.before_ret_bxlr(ins, -1)
+                + poison
                 + "\x82\xf3\x00\x88\x5d\xf8\x80\x2c"
             )
             return inserted + str(ins.bytes)
@@ -1094,13 +1158,17 @@ class USBSTranslator:
         if "lr" in operator:
             currfunc = self._get_current_func(ins)
             self.lastpoisonedfunc = currfunc
+            self.func_pushed[currfunc] = 4 * len(ins.operands)
+            self.func_frame[currfunc] = 0
+            self.func_poisoned[currfunc] = True
+            poison = self.before_push(ins)
+            if poison is None:
+                return None
             inserted = (
                 "\x4d\xf8\x80\x2c\xef\xf3\x00\x82"
-                + self.before_push(ins)
+                + poison
                 + "\x82\xf3\x00\x88\x5d\xf8\x80\x2c"
             )
-            # if ins.address == 0x8000e5c:     #it is just for writing on LR in function __libc_init_array in toggle app (it should be uncommented when you want to run the stack buffer overflow example which is defined in temp at the beginning of func.)
-            #  return inserted + str(ins.bytes) + _asm( temp, 0x8001000 )
             return inserted + str(ins.bytes)
         return None
 
@@ -1577,147 +1645,122 @@ class USBSTranslator:
                 )
 
     def _translate_ldr(self, ins, mapping):
-        # if ins.address == 0x8000bb0: #temporaryyyyy
-        #  print "we are exiting BOF!"
-        #  inserted= None
-        #  code= b''
-        #  currfunc = self.get_current_func(ins)
-        #  if currfunc == self.lastpoisonedfunc:
-        #   inserted = "\x4d\xf8\x80\x2c\xef\xf3\x00\x82" + self.before_ret(ins, 0)  + "\x82\xf3\x00\x88\x5d\xf8\x80\x2c"
-        #   return inserted + str(ins.bytes)
-        #  return None
-
-        it_status = False
-        if len(self.it_mask) > 0:  # this is for dont instrumenting in IT block
+        # IT blocks: still relocate PC-relative pools; skip ASAN checks only.
+        in_it = False
+        if len(self.it_mask) > 0:
             self.it_mask = self.it_mask[1:]
-            it_status = True
+            in_it = True
+
         code = b""
-        newtarget = self.context.newbase + 4
-        newtarget_low_addr = "0x" + str(hex(newtarget))[-4:]
-        newtarget_high_addr = str(hex(newtarget))[:-4]
         operator = ins.op_str
         op1 = ins.operands[0]
         reg = ins.reg_name(op1.reg)
-        template = ""
-        # print reg
-        template = """
-      movw %s, %s
-      movt %s, %s
-      ldr.w  %s, [%s]
-      """
 
+        # 1. PC-relative loads (literal pools) — always rewrite when needed
         if "[pc," in operator:
             match = re.search("#(0x)*([0-9a-f]+)", operator)
-            if match:
-                targetadd = ins.address + int(str(match.group(2)), 16) + 4
-                if targetadd % 0x4 != 0:
-                    targetadd -= 0x4 - targetadd % 0x4
-                # print hex(targetadd)
-                self.context.not_trans.append(targetadd)
-                self.context.not_trans.append(targetadd + 2)
-                if mapping is not None and targetadd in mapping:
-                    newtarget = self.context.newbase + mapping[targetadd]
-                    newtarget_low_addr = "0x" + str(hex(newtarget))[-4:]
-                    newtarget_high_addr = str(hex(newtarget))[:-4]
-                    vmabase = (
-                        self.context.newbase + mapping[ins.address] + len(code)
-                    )
+            if not match:
+                return None
+            targetadd = ins.address + int(str(match.group(2)), 16) + 4
+            if targetadd % 0x4 != 0:
+                targetadd -= 0x4 - targetadd % 0x4
+            self.context.not_trans.append(targetadd)
+            self.context.not_trans.append(targetadd + 2)
 
-                    off = newtarget - vmabase - 4
-                    if vmabase % 0x4 != 0:
-                        off += 2
-                    # print "-------"
-                    # print operator
-                    # print hex(ins.address)
-                    # print hex(targetadd)
-                    # print hex(vmabase)
-                    # print hex(newtarget)
-                    # print hex(mapping[ins.address])
-                    # print hex(off)
-                    # print "-------"
-                    if "0x" in operator:
-                        operator = operator.replace(
-                            "0x" + str(match.group(2)), hex(off)
-                        )
-                    if "0x" not in operator:
-                        operator = operator.replace(
-                            "#" + str(match.group(2)), "#" + hex(off)
-                        )
-                    # print "newoperatpr:%s"%(operator)
-                    # if ".w" not in ins.mnemonic:
-                    # print len(_asm( '%s.w %s'%(ins.mnemonic,operator),self.context.newbase))
-                    #  print  '%s.w %s'%(ins.mnemonic,operator)
-                    #  print len(_asm( '%s.w %s'%(ins.mnemonic,operator),vmabase  ))
-                    #  print '%s.w %s'%(ins.mnemonic,operator)
-                    #  code += _asm( '%s.w %s'%(ins.mnemonic,operator),vmabase  )
-                    #  return code
-                    if reg != "sp" and not it_status:
-                        # print template%(reg,newtarget_low_addr, reg, newtarget_high_addr, reg, reg)
-                        code += asm(
-                            template
-                            % (
-                                reg,
-                                newtarget_low_addr,
-                                reg,
-                                newtarget_high_addr,
-                                reg,
-                                reg,
-                            ),
-                            vmabase,
-                        )
-                        # if hex(ins.address) == '0x80001c2':
-                        #   log.debug(template%(reg,newtarget_low_addr, reg, newtarget_high_addr, reg, reg))
-                        return code
-                    else:
-                        if ".w" not in ins.mnemonic:
-                            code += asm(
-                                "%s.w %s" % (ins.mnemonic, operator), vmabase
-                            )
-                            # if hex(ins.address) == '0x80001c2':
-                            # log.debug('%s.w %s'%(ins.mnemonic,operator))
-                            return code
-                        else:
-                            code += asm(
-                                "%s %s" % (ins.mnemonic, operator), vmabase
-                            )
-                            # if hex(ins.address) == '0x80001c2':
-                            # log.debug('%s.w %s'%(ins.mnemonic,operator))
-                            return code
+            if mapping is not None and targetadd in mapping:
+                loadaddr = self.context.newbase + mapping[targetadd]
+            else:
+                loadaddr = targetadd
 
-                # if ".w" not in ins.mnemonic:
-                #  code += _asm( '%s.w %s'%(ins.mnemonic,operator),self.context.newbase  )
-                #  return code
-                if reg != "sp" and not it_status:
-                    code += asm(
-                        template
-                        % (
-                            reg,
-                            newtarget_low_addr,
-                            reg,
-                            newtarget_high_addr,
-                            reg,
-                            reg,
-                        ),
-                        self.context.newbase,
-                    )
-                    # log.debug(template%(reg,newtarget_low_addr, reg, newtarget_high_addr, reg, reg))
-                    return code
-                else:
-                    if ".w" not in ins.mnemonic:
-                        code += asm(
-                            "%s.w %s" % (ins.mnemonic, operator),
-                            self.context.newbase,
-                        )
-                        return code
-                    else:
-                        code += asm(
-                            "%s %s" % (ins.mnemonic, operator),
-                            self.context.newbase,
-                        )
-                        return code
-        # if (len(code) > 0):
-        #  code += str(ins.bytes)
-        #  return code
+            low = loadaddr & 0xFFFF
+            high = (loadaddr >> 16) & 0xFFFF
+
+            # Fixed 12-byte length on both mapping passes.
+            if reg in ("sp", "pc"):
+                code += asm(
+                    "movw r12, #0x%x\nmovt r12, #0x%x\nldr.w %s, [r12]"
+                    % (low, high, reg),
+                    self.context.newbase,
+                )
+            else:
+                code += asm(
+                    "movw %s, #0x%x\nmovt %s, #0x%x\nldr.w %s, [%s]"
+                    % (reg, low, reg, high, reg, reg),
+                    self.context.newbase,
+                )
+            return code
+
+        # 2. ASAN checks on other LDRs (skip inside IT / when ASAN off / sp base)
+        if in_it or not self.context.enable_asan:
+            return None
+
+        inserted = None
+        operands = ins.op_str.split(", ")
+        opcnt = len(operands)
+
+        for k in range(opcnt):
+            if "]" in operands[k]:
+                lastoperand = k
+            operands[k] = operands[k].replace("[", "")
+            operands[k] = operands[k].replace("]", "")
+            operands[k] = operands[k].replace("!", "")
+        operands = operands[: lastoperand + 1]
+        opcnt = len(operands)
+
+        # ldrd Rt, Rt2, [Rn, ...] - same shape as strd; base is operands[2].
+        # Do not treat as shifted-register ldr (opcnt==4 -> Rm, shift).
+        if ins.mnemonic.startswith("ldrd"):
+            if opcnt < 3:
+                return None
+            if operands[2] == "sp":
+                return None
+            if opcnt == 3:
+                inserted = self.before_strd(
+                    ins,
+                    operands[2],
+                    None,
+                    self.context.stackaddr,
+                    operands[0],
+                    operands[1],
+                )
+            elif opcnt == 4:
+                inserted = self.before_strd(
+                    ins,
+                    operands[2],
+                    operands[3],
+                    self.context.stackaddr,
+                    operands[0],
+                    operands[1],
+                )
+            else:
+                return None
+            if inserted is not None:
+                return inserted + str(ins.bytes)
+            return None
+
+        if operands[1] == "sp":
+            return None
+
+        if opcnt == 2:
+            inserted = self.before_str(
+                ins, operands[1], None, None, self.context.stackaddr, operands[0]
+            )
+        elif opcnt == 3:
+            inserted = self.before_str(
+                ins, operands[1], operands[2], None, self.context.stackaddr, operands[0]
+            )
+        elif opcnt == 4:
+            inserted = self.before_str(
+                ins,
+                operands[1],
+                operands[2],
+                operands[3],
+                self.context.stackaddr,
+                operands[0],
+            )
+
+        if inserted is not None:
+            return inserted + str(ins.bytes)
         return None
 
     def _translate_cbz(self, ins, mapping):
@@ -1788,8 +1831,8 @@ class USBSTranslator:
                     % (target, hex(ins.address))
                 )
 
-            # if (target=="lr"):   # for ASAN mode uncomment this and next lines
-            #  return self.translate_bxlr(ins, mapping)
+            if self.context.enable_asan and (target == "lr"):
+                return self._translate_bxlr(ins, mapping)
 
             if ins.mnemonic == "blx":
                 log.debug(
@@ -1804,6 +1847,32 @@ class USBSTranslator:
 
         if op.type == ARM_OP_IMM:  # e.g. bx 0x12345678
             target = op.imm
+
+            # Redirect direct calls to heap wrappers (ASAN / UAF)
+            if self.context.enable_asan and self.context.malloc_addr and target == (self.context.malloc_addr & ~1):
+                vmabase = self.context.newbase
+                if mapping and ins.address in mapping:
+                    vmabase += mapping[ins.address]
+                w = self.context.wrapper_malloc_addr | 1
+                code = asm(
+                    "movw r12, #0x%x\nmovt r12, #0x%x\nblx r12"
+                    % (w & 0xFFFF, (w >> 16) & 0xFFFF),
+                    vmabase,
+                )
+                return code
+
+            if self.context.enable_asan and self.context.free_addr and target == (self.context.free_addr & ~1):
+                vmabase = self.context.newbase
+                if mapping and ins.address in mapping:
+                    vmabase += mapping[ins.address]
+                w = self.context.wrapper_free_addr | 1
+                code = asm(
+                    "movw r12, #0x%x\nmovt r12, #0x%x\nblx r12"
+                    % (w & 0xFFFF, (w >> 16) & 0xFFFF),
+                    vmabase,
+                )
+                return code            
+
             # save the branch instruction for determining the default case
             # in tbb blocks
             self._push_branch_block(ins, target, mapping)
@@ -1823,25 +1892,22 @@ class USBSTranslator:
             # print hex(ins.address)
 
             newtarget = self.context.newbase + 4
+            vmabase = self.context.newbase
             if mapping is not None and target in mapping:
                 newtarget = self.context.newbase + mapping[target]
                 vmabase = (
                     self.context.newbase + mapping[ins.address] + len(code)
                 )
                 newtarget = hex(newtarget)
-
-                # print "target: %s"%hex(target)
-                # print "newtarget: %s"%newtarget
-                # print ins.mnemonic
-                # print vmabase
-                # print "%s : (%s+%s) = %s"%(hex(vmabase),hex(mapping[target]),hex(self.context.newbase),newtarget)
-                # print '%s %s'%(ins.mnemonic,newtarget)
-                code += asm("%s %s" % (ins.mnemonic, newtarget), vmabase)
+                wide = ins.mnemonic
+                if wide.startswith("b") and not wide.startswith("bl") and not wide.endswith(".w"):
+                    wide += ".w"
+                code += asm("%s %s" % (wide, newtarget), vmabase)
                 return code
-                # print "new length: %s"%len(callback_code+patched)
-            code += asm(
-                "%s %s" % (ins.mnemonic, newtarget), self.context.newbase
-            )
+            wide = ins.mnemonic
+            if wide.startswith("b") and not wide.startswith("bl") and not wide.endswith(".w"):
+                wide += ".w"
+            code += asm("%s %s" % (wide, hex(newtarget)), vmabase)
             return code
 
         if len(code) > 0:
@@ -1857,9 +1923,14 @@ class USBSTranslator:
     bl #%s
     str r0, [sp,#-8]
     ldr r0, [sp,#-64]
-    add lr, pc, #5
+    mov lr, pc
+    add.w lr, lr, #7
     ldr pc, [sp,#-8]
-    """  # we add 4 + 1 to the link register for the thumb bit
+    """
+        # MOV reads PC without ADR's word alignment. Return past ADD/LDR,
+        # preserving the Thumb bit and APSR flags at either halfword alignment.
+
+        # we add 4 + 1 to the link register for the thumb bit
         # TODO: we should add the +1 depending if we're manipulating addresses referring to thumb or normal arm assembly. This is doable at instrumentation time.
 
         code = b""

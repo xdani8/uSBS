@@ -1,0 +1,35 @@
+architecture: ARMCortexM
+entry_point: 134218529
+initial_sp: 536952832
+use_nvic: false
+use_timers: false
+symbols:
+  134217956: main
+  134218572: test_finished
+  134218012: iprintf
+  134217792: benchmark_run
+  134217952: benchmark_end
+  536870916: benchmark_iterations
+  536870912: benchmark_buffer_size
+  536870924: benchmark_completed
+  536870920: benchmark_checksum
+  134218304: mem_malloc
+  134218080: mem_free
+memory_map:
+  ivt:
+    base_addr: 0
+    file: memtest.bin
+    permissions: r-x
+    size: 524288
+  rom:
+    base_addr: 134217728
+    file: memtest.bin
+    permissions: r-x
+    size: 524288
+  ram:
+    base_addr: 536870912
+    permissions: rw-
+    size: 81920
+handlers:
+  iprintf:
+    handler: hal_fuzz.handlers.generic.stdio.printf

@@ -1,4 +1,5 @@
-ELF_DIR ?= /tmp/elf
+ELF_DIR ?= ./elf
+#ELF_DIR ?= ./Ground-truth-Benchmark/fw
 IMAGE = usbs
 
 .PHONY: build run
@@ -9,6 +10,6 @@ build:
 run: build
 	mkdir -p $(ELF_DIR)
 	docker run --rm  -it \
-	  -v $(realpath $(ELF_DIR)):/elf \
-	  -v $(realpath $(shell pwd)/usbs):/root/usbs \
+	  -v $(abspath $(ELF_DIR)):/elf \
+	  -v $(abspath $(shell pwd)/usbs):/root/usbs \
 	  $(IMAGE):latest

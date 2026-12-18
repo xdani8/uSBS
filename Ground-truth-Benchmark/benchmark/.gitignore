@@ -1,0 +1,8 @@
+# Machine-specific HAL-Fuzz link created by configure.sh
+/.hal-fuzz
+
+# Local benchmark runs and compiler caches
+results/
+__pycache__/
+*.pyc
+*.o

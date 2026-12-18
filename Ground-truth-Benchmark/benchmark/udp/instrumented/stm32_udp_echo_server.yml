@@ -1,0 +1,83 @@
+include:
+- ../../.hal-fuzz/configs/hw/cortexm_memory.yml
+- ./stm32f4_hal.yml
+- ../../.hal-fuzz/configs/hals/stm32f4_hal.yml
+- ./stm32_udp_echo_server_addrs.yml
+use_nvic: false
+use_timers: false
+memory_map:
+  ivt:
+    base_addr: 0
+    file: udp.bin
+    permissions: r-x
+    size: 134217728
+  rom:
+    base_addr: 134217728
+    file: udp.bin
+    permissions: r-x
+    size: 8388608
+handlers:
+  BSP_IO_ConfigPin:
+    handler: hal_fuzz.handlers.generic.return_zero
+  udp_next_iss:
+    handler: hal_fuzz.handlers.lwip.udp_next_iss_hack
+  I2C_WaitOnFlagUntilTimeout:
+    handler: hal_fuzz.handlers.generic.return_zero
+  I2C_WaitOnMasterAddressFlagUntilTimeout:
+    handler: hal_fuzz.handlers.generic.return_zero
+  I2C_WaitOnTXEFlagUntilTimeout:
+    handler: hal_fuzz.handlers.generic.return_zero
+  I2C_WaitOnBTFFlagUntilTimeout:
+    handler: hal_fuzz.handlers.generic.return_zero
+  I2C_WaitOnRXNEFlagUntilTimeout:
+    handler: hal_fuzz.handlers.generic.return_zero
+  HAL_ETH_TransmitFrame:
+    handler: hal_fuzz.handlers.stm32f4_hal.stm32f4_eth.HAL_ETH_TransmitFrame
+  HAL_ETH_GetReceivedFrame:
+    handler: hal_fuzz.handlers.stm32f4_hal.stm32f4_eth.HAL_ETH_GetReceivedFrame
+  HAL_ETH_WritePHYRegister:
+    handler: hal_fuzz.handlers.stm32f4_hal.stm32f4_eth.HAL_ETH_WritePHYRegister
+  HAL_ETH_ReadPHYRegister:
+    handler: hal_fuzz.handlers.stm32f4_hal.stm32f4_eth.HAL_ETH_ReadPHYRegister
+  iprintf:
+    handler: hal_fuzz.handlers.generic.stdio.printf
+  BSP_LED_Init:
+    handler: hal_fuzz.handlers.generic.hello
+  HAL_NVIC_SetPriority:
+    handler: hal_fuzz.handlers.generic.hello
+  BSP_IO_Init:
+    handler: hal_fuzz.handlers.generic.return_zero
+  udp_next_iss_new:
+    handler: hal_fuzz.handlers.lwip.udp_next_iss_hack
+  I2C_WaitOnFlagUntilTimeout_new:
+    handler: hal_fuzz.handlers.generic.return_zero
+  I2C_WaitOnMasterAddressFlagUntilTimeout_new:
+    handler: hal_fuzz.handlers.generic.return_zero
+  I2C_WaitOnTXEFlagUntilTimeout_new:
+    handler: hal_fuzz.handlers.generic.return_zero
+  I2C_WaitOnBTFFlagUntilTimeout_new:
+    handler: hal_fuzz.handlers.generic.return_zero
+  I2C_WaitOnRXNEFlagUntilTimeout_new:
+    handler: hal_fuzz.handlers.generic.return_zero
+  HAL_GetTick:
+    handler: hal_fuzz.handlers.misc.stm32f4_eth_client.HAL_GetTick
+  HAL_ETH_TransmitFrame_new:
+    handler: hal_fuzz.handlers.stm32f4_hal.stm32f4_eth.HAL_ETH_TransmitFrame
+  HAL_ETH_GetReceivedFrame_new:
+    handler: hal_fuzz.handlers.stm32f4_hal.stm32f4_eth.HAL_ETH_GetReceivedFrame
+  HAL_ETH_WritePHYRegister_new:
+    handler: hal_fuzz.handlers.stm32f4_hal.stm32f4_eth.HAL_ETH_WritePHYRegister
+  HAL_ETH_ReadPHYRegister_new:
+    handler: hal_fuzz.handlers.stm32f4_hal.stm32f4_eth.HAL_ETH_ReadPHYRegister
+  iprintf_new:
+    handler: hal_fuzz.handlers.generic.stdio.printf
+  BSP_LED_Init_new:
+    handler: hal_fuzz.handlers.generic.hello
+  HAL_NVIC_SetPriority_new:
+    handler: hal_fuzz.handlers.generic.hello
+  BSP_IO_Init_new:
+    handler: hal_fuzz.handlers.generic.return_zero
+  HAL_GetTick_new:
+    handler: hal_fuzz.handlers.misc.stm32f4_eth_client.HAL_GetTick
+  BSP_IO_ConfigPin_new:
+    handler: hal_fuzz.handlers.generic.return_zero

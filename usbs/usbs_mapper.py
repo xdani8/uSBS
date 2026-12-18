@@ -112,10 +112,24 @@ class USBSMapper:
         lookup_size = len(self.runtime.get_lookup_code(self.base, 0x8F))
         offset = lookup_size
 
+        # Reserve space for the heap wrappers.
+        if self.context.malloc_addr:
+            self.context.wrapper_malloc_addr = self.context.newbase + offset
+            m_code = self.runtime.get_malloc_wrapper(self.context.malloc_addr, self.context.wrapper_malloc_addr)
+            offset += len(m_code)
+
+        if self.context.free_addr:
+            self.context.wrapper_free_addr = self.context.newbase + offset
+            f_code = self.runtime.get_free_wrapper(self.context.free_addr, self.context.wrapper_free_addr)
+            offset += len(f_code)
+
+        # --
+
         for k in sorted(currmap.keys()):
             size = currmap[k]
             mapping[k] = offset
             offset += size
+        self.pass1_total = sum(currmap.values())
         self.context.mapping_offset = len(self.bytes) + self.base
         mapping[
             self.context.lookup_function_offset
@@ -127,6 +141,7 @@ class USBSMapper:
 
     def gen_newcode(self, mapping):
         log.debug("Generating new code...")
+        self.translator.reset_pass_state()
         newbytes = ""
         bytemap = {}
         last = None
@@ -166,14 +181,32 @@ class USBSMapper:
             # log.debug(hex(ins.address))
             # if hex(ins.address) == '0x80001c2':
             #   exit(0)
-        newbytes += self.runtime.get_lookup_code(
-            self.base, mapping[self.context.mapping_offset]
-        )
+        newbytes += self.runtime.get_lookup_code(self.base, mapping[self.context.mapping_offset])
+
+        # Append the heap wrappers to the output buffer.
+        if self.context.malloc_addr:
+            newbytes += self.runtime.get_malloc_wrapper(self.context.malloc_addr, self.context.wrapper_malloc_addr)
+        if self.context.free_addr:
+            newbytes += self.runtime.get_free_wrapper(self.context.free_addr, self.context.wrapper_free_addr)
+        # ---
+
         for k in sorted(bytemap.keys()):
+            if len(newbytes) != mapping[k]:
+                raise ValueError(
+                    "Mapping mismatch at 0x%x: expected offset 0x%x, emitted 0x%x"
+                    % (k, mapping[k], len(newbytes))
+                )
             newbytes += bytemap[k]
+        if len(newbytes) != mapping[self.context.mapping_offset]:
+            raise ValueError(
+                "Mapping table mismatch: expected offset 0x%x, emitted 0x%x"
+                % (mapping[self.context.mapping_offset], len(newbytes))
+            )
         log.debug("mapping is being placed at offset: 0x%x" % len(newbytes))
         log.debug("newbyte length:%x" % len(newbytes))
         newbytes += self.write_mapping(mapping, self.base, len(self.bytes))
+        emit_total = sum(len(v) for v in bytemap.values())
+        print("PASS1=%d EMIT=%d DELTA=%d" % (self.pass1_total, emit_total, emit_total - self.pass1_total))
         return newbytes
 
     def write_mapping(self, mapping, base, size):

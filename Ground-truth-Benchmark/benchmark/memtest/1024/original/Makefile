@@ -1,0 +1,1 @@
+include ../../../../memtest.mk

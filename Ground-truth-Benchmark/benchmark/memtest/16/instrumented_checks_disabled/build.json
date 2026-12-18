@@ -1,0 +1,14 @@
+{
+  "sha256": {
+    "memtest.elf-r": "8b3f5280cfdf0fd0e283cb4aec60e59cd655ca5883cc35371ee4bf47c3f96dc9",
+    "memtest.bin": "4eaaa51895b7ded32a7b48aa41f7859d1fa69565b44db08b6c018357bc983b7e",
+    "map.json": "391f0372c72dba39892806e72e64289c69197028e470960c976aa37fc51fcfc1"
+  },
+  "original_bin_sha256": "fc437151f9bb59d74d51b9f09845c1fe733d0695a4800e07882cec1b4b47ed58",
+  "relocated_symbols": {
+    "main": "0x8100190",
+    "Reset_Handler": "0x81004dc",
+    "test_finished": "0x810054a",
+    "iprintf": "0x81001ec"
+  }
+}

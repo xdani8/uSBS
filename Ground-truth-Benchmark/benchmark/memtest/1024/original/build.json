@@ -1,0 +1,8 @@
+{
+  "compiler": "arm-none-eabi-gcc (15:13.2.rel1-2) 13.2.1 20231009",
+  "sha256": {
+    "main.c": "0f3bc0b53e185448f21c91a27e54c1413a839b8b752ba0622a92c0d705e397df",
+    "memtest.elf": "e54c8888298ef41b2d6912a67483ab9a3a1410f5730c3c9dce7587a3b4eb34dd",
+    "memtest.bin": "7630dfc948e124160634f3669f9f1257aab29a5516e954ab25ff84bde0e84a8f"
+  }
+}

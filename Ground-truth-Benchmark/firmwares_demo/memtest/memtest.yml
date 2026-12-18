@@ -1,0 +1,18 @@
+include:
+  - ./memtest_addrs.yml
+  - /DIRECTORY/hal-fuzz/configs/hw/cortexm_memory.yml
+use_nvic: False
+use_timers: False
+memory_map:
+  ivt:  {base_addr: 0x0,        file: memtest.bin, permissions: r-x, size: 0x800000}
+  rom:  {base_addr: 0x08000000, file: memtest.bin, permissions: r-x, size: 0x800000}
+  ram:  {base_addr: 0x20000000, permissions: rw-, size: 0x80000}
+handlers:
+  iprintf:
+    handler: hal_fuzz.handlers.generic.stdio.printf
+  iprintf_new:
+    handler: hal_fuzz.handlers.generic.stdio.printf
+  test_finished:
+    handler: hal_fuzz.handlers.generic.exit
+  test_finished_new:
+    handler: hal_fuzz.handlers.generic.exit

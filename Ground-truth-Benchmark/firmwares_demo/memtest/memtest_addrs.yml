@@ -1,0 +1,31 @@
+architecture: ARMCortexM
+base_address: 134217728
+entry_point: 135271895
+symbols:
+  134217728: g_pfnVectors
+  134217793: main
+  134218057: iprintf
+  134218065: mem_init
+  134218125: mem_free
+  134218349: mem_malloc
+  134218573: Reset_Handler
+  134218582: copy
+  134218596: zero
+  134218602: zb
+  134218612: run
+  134218617: test_finished
+  134218619: Default_Handler
+  134219084: _sidata
+  536870912: scenario
+  536870912: _sbss
+  536870912: _sdata
+  536870912: _edata
+  536870916: lfree
+  536870920: ram_end
+  536870924: ram
+  536870928: ram_heap
+  536875043: _ebss
+  536952832: _estack
+  135267637: iprintf_new
+  135266457: main_new
+  135272191: test_finished_new

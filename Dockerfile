@@ -13,8 +13,9 @@ RUN apt install -y \
       binutils-arm-linux-gnueabi \
       binutils
 
-RUN python2 -m pip install --upgrade pip
-RUN pip install setuptools --upgrade
+RUN python2 -m pip install "pip<21.0"
+RUN pip install "setuptools<45.0.0" "wheel"
+RUN pip install pyelftools==0.29.0
 RUN pip install pathlib2 lief==0.8.0.post7 pwntools==4.3.1 keystone-engine==0.9.2 six==1.16.0
 
 ENV TERM=linux

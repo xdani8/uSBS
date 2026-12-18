@@ -1,0 +1,9 @@
+{
+  "iterations": 100,
+  "buffer_size": 1024,
+  "enable_asan": true,
+  "created_at": "2026-12-12T17:01:22.255046+00:00",
+  "docker_image": "sha256:803114512a49a5ed2246b11eb54cae210d71726f66ac44319a467d8db369c76e",
+  "original_elf_sha256": "e54c8888298ef41b2d6912a67483ab9a3a1410f5730c3c9dce7587a3b4eb34dd",
+  "asan_source_sha256": "3cbcf0c12f2570f6b5adfa0f69ff6cfb73989fa08f642c6719e3254c7424f48d"
+}

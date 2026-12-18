@@ -1,0 +1,11 @@
+{
+  "return_value": 0,
+  "reached_end": true,
+  "iterations": 100,
+  "buffer_size": 256,
+  "completed": 100,
+  "checksum": 3264000,
+  "expected_checksum": 3264000,
+  "allocation_calls": 100,
+  "free_calls": 100
+}
